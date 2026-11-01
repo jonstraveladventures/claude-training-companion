@@ -21,9 +21,21 @@ def load(path: Path, key: str = "activity_id") -> dict:
             (json.loads(l) for l in path.read_text().splitlines() if l.strip())}
 
 
+def _fill(new: dict, old: dict) -> None:
+    """A field missing or None in `new` takes the archived value. Dicts are filled key by
+    key: a partly filled Garmin block mustn't wipe the power it came back without, and a
+    hand-added field the rebuild knows nothing about stays."""
+    for k, v in old.items():
+        if new.get(k) is None:
+            if v is not None:
+                new[k] = v
+        elif isinstance(new[k], dict) and isinstance(v, dict):
+            _fill(new[k], v)
+
+
 def merge(records: list, existing: dict, db_ids: set, key: str = "activity_id",
           keep=lambda rec: False) -> tuple[list, int]:
-    """Fill each rebuilt field that came back None from the archived record, and keep an
+    """Fill what a rebuilt record lacks from the archived one, at any depth, and keep an
     archived record the rebuild didn't produce when its activity is absent from the DB
     (the rebuild didn't reach back that far) or when keep(record) says so (it holds
     hand-entered readings that exist nowhere else). An archived record whose activity IS
@@ -31,10 +43,7 @@ def merge(records: list, existing: dict, db_ids: set, key: str = "activity_id",
     Returns (records, number kept from the archive only)."""
     merged_away = {i for r in records for i in (r.get("merged_ids") or [])}
     for r in records:
-        old = existing.get(r[key]) or {}
-        for k, v in old.items():
-            if k in r and k not in STRUCTURAL and r[k] is None and v is not None:
-                r[k] = v
+        _fill(r, {k: v for k, v in (existing.get(r[key]) or {}).items() if k not in STRUCTURAL})
     built = {r[key] for r in records}
     kept = [old for k, old in existing.items()
             if k not in built and k not in merged_away and (k not in db_ids or keep(old))]

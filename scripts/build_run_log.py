@@ -24,7 +24,7 @@ DB = ROOT / "data" / "fitness.db"
 # with build_cardio_log.py so the two logs can never drift apart.
 sys.path.insert(0, str(ROOT / "src"))
 from fitness.zones import zone, zone_dist, drift_quarters  # noqa: E402
-from fitness import durable  # noqa: E402
+from fitness import durable, safe_write  # noqa: E402
 
 con = sqlite3.connect(DB)
 stream_ids = {r[0] for r in con.execute("SELECT DISTINCT activity_id FROM activity_streams")}
@@ -205,9 +205,7 @@ records, archived_only = durable.merge(
     records, durable.load(jsonl), {r[0] for r in con.execute("SELECT id FROM activities")})
 if archived_only:
     print(f"  {archived_only} run(s) kept from the existing log: not in the DB")
-with open(jsonl, "w") as f:
-    for r in records:
-        f.write(json.dumps(r) + "\n")
+safe_write.write_jsonl(jsonl, records)
 
 # --- CSV view (sheet) ---
 out = io.StringIO()
@@ -244,7 +242,7 @@ for r in records:
         gv("aerobic_te"), gv("training_load"),
     ])
 
-(ROOT / "data" / "run_log.csv").write_text(out.getvalue())
+safe_write.write_text(ROOT / "data" / "run_log.csv", out.getvalue())
 
 with_zones = sum(1 for r in records if r["zones_pct"])
 with_power = sum(1 for r in records if (r.get("garmin") or {}).get("avg_power") is not None)

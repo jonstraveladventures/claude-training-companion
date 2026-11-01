@@ -11,14 +11,9 @@ from datetime import date, datetime, timezone
 from garminconnect import Garmin
 
 from .db import connect
+from .garmin_client import client as _client
 
 STREAMS = ["heartrate", "stress", "respiration", "spo2", "body_battery", "hrv"]
-
-
-def _client() -> Garmin:
-    g = Garmin(os.environ["GARMIN_EMAIL"], os.environ["GARMIN_PASSWORD"])
-    g.login()
-    return g
 
 
 def _fetch_one(g: Garmin, stream: str, ds: str):

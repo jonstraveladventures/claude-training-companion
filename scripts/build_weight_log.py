@@ -25,7 +25,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 sys.path.insert(0, str(ROOT / "src"))
-from fitness.envfile import require  # noqa: E402
+from fitness import garmin_client, safe_write  # noqa: E402
 OUT = ROOT / "data" / "weight_log.jsonl"
 
 PROTEIN_LO, PROTEIN_HI = 1.8, 2.2   # g/kg/day — >>> SET YOUR OWN <<< (1.6–2.2 is the usual range)
@@ -42,9 +42,7 @@ def fetch_garmin(start="2020-01-01"):
     """Weigh-ins from Garmin Connect, keyed by date. Empty dict on any failure —
     the local log is the source of truth and must survive an API outage."""
     try:
-        from garminconnect import Garmin
-        g = Garmin(require("GARMIN_EMAIL"), require("GARMIN_PASSWORD"))
-        g.login()
+        g = garmin_client.client()
         bc = g.get_body_composition(start, date.today().isoformat()) or {}
     except Exception as e:
         print(f"  (Garmin fetch failed: {type(e).__name__}: {e} — keeping local log only)")
@@ -67,9 +65,7 @@ def main():
     merged.update(existing)   # a local entry wins — never clobber a manual note
 
     rows = [merged[d] for d in sorted(merged)]
-    with open(OUT, "w") as f:
-        for r in rows:
-            f.write(json.dumps(r) + "\n")
+    safe_write.write_jsonl(OUT, rows)
 
     new = len(set(garmin) - set(existing))
     print(f"Wrote {OUT.relative_to(ROOT)} ({len(rows)} weigh-ins, {new} new from Garmin)")

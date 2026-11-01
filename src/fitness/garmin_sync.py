@@ -10,19 +10,13 @@ except ImportError:  # exposed under .exceptions in some library versions
     from garminconnect.exceptions import GarminConnectTooManyRequestsError
 
 from .db import connect
-from .envfile import require
+from .garmin_client import client as _client
 
 # Endpoints that only ever return data for recent dates, and cost one request
 # per day. Fetching them across the full 365-day window would triple the request
 # count for nothing (and Garmin rate-limits hard), so keep them to a short tail.
 DEEP_DAYS = 45
 MAX_CONSECUTIVE_429 = 5   # after this many rate-limited days in a row, stop and say so
-
-
-def _client() -> Garmin:
-    g = Garmin(require("GARMIN_EMAIL"), require("GARMIN_PASSWORD"))
-    g.login()
-    return g
 
 
 FAILED = object()   # sentinel: the call raised (as opposed to returning nothing)
@@ -61,7 +55,8 @@ def _race_series(g: Garmin, start: str, end: str) -> dict:
     """One bulk call for the whole window, keyed by calendar date."""
     try:
         rows = g.get_race_predictions(startdate=start, enddate=end, _type="daily")
-    except Exception:
+    except Exception as e:
+        print(f"  garmin_sync: race predictions failed ({type(e).__name__})", flush=True)
         return {}
     rows = rows if isinstance(rows, list) else [rows]
     return {r["calendarDate"]: r for r in rows if r.get("calendarDate")}
@@ -204,6 +199,15 @@ SPARSE = ("hrv_overnight", "hrv_weekly_avg", "hrv_status", "vo2max",
           "stress_avg")
 
 
+def _fill_empty(new: dict, old: dict) -> None:
+    for k, v in old.items():
+        if new.get(k) in (None, {}, [], ""):
+            if v not in (None, {}, [], ""):
+                new[k] = v
+        elif isinstance(new[k], dict) and isinstance(v, dict):
+            _fill_empty(new[k], v)
+
+
 def _merge_raw(conn, rows: list[dict]) -> None:
     """Keep each stored raw_json sub-blob that this sync came back without.
 
@@ -212,7 +216,8 @@ def _merge_raw(conn, rows: list[dict]) -> None:
     training_readiness (deep_days), and a failed call is stored as {}. Replacing the
     whole blob threw those away on every sync; COALESCE can't help, as the new blob
     is never null. So merge per key: a new non-empty sub-blob wins, an empty one
-    keeps what was stored."""
+    keeps what was stored. The same goes inside a sub-blob: an HRV summary that came back
+    without its readings keeps the stored readings."""
     for row in rows:
         old = conn.execute("SELECT raw_json FROM garmin_daily WHERE date=?",
                            (row["date"],)).fetchone()
@@ -223,9 +228,7 @@ def _merge_raw(conn, rows: list[dict]) -> None:
         except ValueError:
             continue
         new = json.loads(row["raw_json"])
-        for k, v in stored.items():
-            if v and not new.get(k):
-                new[k] = v
+        _fill_empty(new, stored)
         row["raw_json"] = json.dumps(new, default=str)
 
 

@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 OUT = ROOT / "dashboard.html"
 sys.path.insert(0, str(ROOT / "src"))
+from fitness import safe_write, setfmt  # noqa: E402
 from fitness.exercise_names import canon  # noqa: E402  (same alias table as the sheet view)
 
 # ---------------------------------------------------------------------------
@@ -135,8 +136,8 @@ def top_set(sets):
     that load rather than just the first set logged. Bodyweight and isometric
     sets (weight_kg null) count too; they used to be discarded, which made a
     plank, a dragon flag or a tendon hold vanish from the session table."""
-    candidates = [s for s in sets if isinstance(s, dict)
-                  and (s.get("weight_kg") is not None or s.get("reps") or s.get("hold_s"))]
+    candidates = [s for s in setfmt.working(sets)
+                  if (s.get("weight_kg") is not None or s.get("reps") or s.get("hold_s"))]
     if not candidates:
         return None
     return max(candidates, key=lambda s: (s["weight_kg"] if s.get("weight_kg") is not None else -1,
@@ -164,18 +165,23 @@ def top_set_detail(sets):
     if not ts:
         return None
     w = ts.get("weight_kg")
-    n = sum(1 for s in sets if isinstance(s, dict) and s.get("weight_kg") == w)
+    n = sum(1 for s in setfmt.working(sets) if s.get("weight_kg") == w)
     return w, ts.get("reps"), ts.get("hold_s"), n
 
 
 def fmt_top_set(sets):
     """Compact 'Wkg N×reps' for the top working set — N×reps makes the double
-    progression legible (5×6 vs 5×8). Bodyweight shows as 'BW'; holds in seconds."""
+    progression legible (5×6 vs 5×8); unequal sets read 12/12/7. Bodyweight shows as 'BW'; holds in seconds."""
     d = top_set_detail(sets)
     if not d:
         return None
     w, reps, hold, n = d
     label = f"{w:g}kg" if w is not None else "BW"
+    done = [s.get("reps") or s.get("hold_s") for s in setfmt.working(sets)
+            if s.get("weight_kg") == w]
+    if len(set(done)) > 1 and all(done):   # unequal sets are shown as they were done
+        unit = "" if reps else "s"
+        return f"{label} " + "/".join(f"{v}{unit}" for v in done)
     if reps:
         return f"{label} {n}&times;{reps}" if n > 1 else f"{label}&times;{reps}"
     if hold:
@@ -1050,7 +1056,7 @@ def main():
     plan_text = (ROOT / "TRAINING_PLAN.md").read_text()
 
     html = build_dashboard_html(sessions, runs, recovery, weight, plan_text, cardio, rowing)
-    OUT.write_text(html)
+    safe_write.write_text(OUT, html)
 
     size_kb = OUT.stat().st_size / 1024
     counted_runs = sum(1 for r in runs if r.get("counts_as_run"))

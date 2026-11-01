@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from garminconnect import Garmin
 
 from .db import connect
-from .envfile import require
+from .garmin_client import client as _client
 
 # summaryDTO key -> our column. Everything sparse by nature (older watches /
 # strap-less runs leave dynamics null); we store whatever is present.
@@ -41,12 +41,6 @@ FIELDS = {
     "trainingEffectLabel": "te_label",
     "activityTrainingLoad": "training_load",
 }
-
-
-def _client() -> Garmin:
-    g = Garmin(require("GARMIN_EMAIL"), require("GARMIN_PASSWORD"))
-    g.login()
-    return g
 
 
 def _extract(full: dict, garmin_id: int) -> dict:
@@ -83,12 +77,13 @@ def sync(limit: int = 200, refresh: bool = False) -> int:
     todo = [a for a in runs if refresh or a["activityId"] not in have]
 
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    rows = []
+    rows, failed = [], 0
     for a in todo:
         gid = a["activityId"]
         try:
             full = g.get_activity(gid) or {}
         except Exception:
+            failed += 1
             continue
         row = _extract(full, gid)
         row["fetched_at"] = stamp
@@ -103,6 +98,8 @@ def sync(limit: int = 200, refresh: bool = False) -> int:
                f"ON CONFLICT(garmin_id) DO UPDATE SET {updates}")
         with connect() as conn:
             conn.executemany(sql, rows)
+    if failed:
+        print(f"  garmin_activities: {failed} of {len(todo)} run details failed", flush=True)
     return len(rows)
 
 

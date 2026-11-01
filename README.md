@@ -14,7 +14,7 @@ It connects to Strava for runs and rides, the Concept2 Logbook for rows if you u
 
 ## What it does
 
-- **Morning recovery check:** sync last night's sleep score and stages, overnight HR floor and resting HR, HRV with Garmin's HRV Status band, overnight respiration, body battery, stress and training readiness, then get a green / amber / red call for the day's training.
+- **Morning recovery check:** sync last night's sleep score and stages, minute-by-minute heart rate, stress and respiration from Garmin's wellness files, overnight HR floor and resting HR, HRV with Garmin's HRV Status band, overnight respiration, body battery, stress and training readiness, then get a green / amber / red call for the day's training.
 - **Strength logging:** tell Claude "I did 5×5 squat at 100 kg" and it appends a structured entry to an append-only JSONL, the single source of truth, and rebuilds a per-exercise progression view.
 - **Run analysis:** pull a run from Strava, check it against the workout scheduled in Garmin Connect for that day, compute HR time-in-zone and cardiac drift against a polarisation target, and add the run to a durable log. Time in zone and drift are weighted by time because Strava downsamples its streams.
 - **Durable logs for everything else:** recovery (sleep score, stages, resting HR, derived overnight HR floor, HRV and HRV Status, respiration, body battery, VO2max, race predictions), the nightly sleep-stage curve, the overnight HRV trace, cross-training cardio (elliptical/bike/swim, with HR zones and drift), Concept2 rowing and bodyweight each have their own JSONL log. Every builder that reads the database merges its output with the copy on disk, so the database is never the only copy.
@@ -51,6 +51,7 @@ strength_log.jsonl ────────────────────�
                                         ├─► build_run_log.py        ─► run_log.jsonl + CSV
                                         ├─► build_recovery_log.py   ─► recovery_log.jsonl
                                         ├─► build_sleep_curves.py   ─► sleep_curves.jsonl
+Garmin wellness FIT files (data/garmin_fit/) ─► build_overnight_minutes.py ─► overnight_minutes.jsonl
                                         ├─► build_hrv_trace.py      ─► hrv_trace.jsonl
                                         ├─► build_cardio_log.py     ─► cardio_log.jsonl
                                         ├─► build_weight_log.py     ─► weight_log.jsonl
@@ -81,8 +82,9 @@ The JSONL files are the source of truth. Every builder that reads the database m
 3. **Initialise the database and run a first sync**
    ```bash
    python scripts/init_db.py
-   python scripts/sync.py
+   python scripts/sync.py --full
    ```
+   The first sync pulls your history. After that, `python scripts/sync.py` fetches the last week in about a minute.
 
 4. **Set your personal numbers:**
    - Set your HR zones in `src/fitness/zones.py` (`PERSONAL_ZONE_UPPERS`), the single source of truth shared by the run and cardio logs. The repo ships example values set by hand near Karvonen bands for a maximum HR of 195 and a resting HR of 42. Replace them with zones from your own max and resting HR, or from a lab test.

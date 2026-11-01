@@ -4,4 +4,5 @@ python-dotenv>=1.0
 pandas>=2.2
 numpy>=1.26
 matplotlib>=3.8
+fitparse>=1.2    # garmin_monitoring.py
 pytz>=2024.1

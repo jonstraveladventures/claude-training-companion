@@ -17,9 +17,12 @@ Run: .venv/bin/python scripts/build_recovery_log.py
 """
 import json
 import sqlite3
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from fitness import safe_write  # noqa: E402
 DB = ROOT / "data" / "fitness.db"
 OUT = ROOT / "data" / "recovery_log.jsonl"
 
@@ -68,9 +71,7 @@ def main():
         archived_only.discard(rec["date"])
         fresh += 1
 
-    with open(OUT, "w") as f:
-        for d in sorted(merged):
-            f.write(json.dumps(merged[d]) + "\n")
+    safe_write.write_jsonl(OUT, [merged[d] for d in sorted(merged)])
     print(f"Wrote {OUT.relative_to(ROOT)}  ({len(merged)} days: {fresh} from the DB, "
           f"{len(archived_only)} archived days the DB no longer holds)")
 

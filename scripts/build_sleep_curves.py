@@ -17,10 +17,13 @@ Run: .venv/bin/python scripts/build_sleep_curves.py
 """
 import json
 import sqlite3
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from fitness import safe_write  # noqa: E402
 DB = ROOT / "data" / "fitness.db"
 OUT = ROOT / "data" / "sleep_curves.jsonl"
 
@@ -91,9 +94,7 @@ def main():
             merged[date_] = {"date": date_, **c}
             added += 1
 
-    with open(OUT, "w") as f:
-        for d in sorted(merged):
-            f.write(json.dumps(merged[d]) + "\n")
+    safe_write.write_jsonl(OUT, [merged[d] for d in sorted(merged)])
     print(f"Wrote {OUT.relative_to(ROOT)} ({len(merged)} nights, {added} new)")
 
 

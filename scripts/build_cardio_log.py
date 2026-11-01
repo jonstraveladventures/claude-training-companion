@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data" / "fitness.db"
 sys.path.insert(0, str(ROOT / "src"))
 from fitness.zones import zone_dist, drift_quarters  # noqa: E402
-from fitness import durable  # noqa: E402
+from fitness import durable, safe_write  # noqa: E402
 
 CARDIO_SPORTS = ("Workout", "Ride", "VirtualRide", "Swim", "StairStepper", "Elliptical", "Hike")
 # Handled elsewhere or deliberately left out (see the docstring). Any other sport type
@@ -87,9 +87,7 @@ def main():
     records, archived_only = durable.merge(
         records, existing, {r[0] for r in con.execute("SELECT id FROM activities")},
         keep=lambda rec: bool(rec.get("manual")))
-    with open(ROOT / "data" / "cardio_log.jsonl", "w") as f:
-        for r in records:
-            f.write(json.dumps(r) + "\n")
+    safe_write.write_jsonl(ROOT / "data" / "cardio_log.jsonl", records)
 
     out = io.StringIO()
     w = csv.writer(out)
@@ -110,7 +108,7 @@ def main():
                     r["z4_z5_pct"] if r["z4_z5_pct"] is not None else "",
                     " -> ".join(str(x) for x in dq) if dq else "",
                     (r.get("manual") or {}).get("avg_power_w", "")])
-    (ROOT / "data" / "cardio_log.csv").write_text(out.getvalue())
+    safe_write.write_text(ROOT / "data" / "cardio_log.csv", out.getvalue())
 
     with_z = sum(1 for r in records if r["zones_pct"])
     print("Wrote data/cardio_log.jsonl + data/cardio_log.csv")

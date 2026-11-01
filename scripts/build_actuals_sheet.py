@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "data" / "strength_log.jsonl"
 sys.path.insert(0, str(ROOT / "src"))
 from fitness.exercise_names import canon  # noqa: E402  (one alias table for every view)
+from fitness import safe_write, setfmt  # noqa: E402
 
 entries = []
 with open(LOG) as f:
@@ -31,48 +32,29 @@ superseded = {e.get("correction_of") for e in entries if e.get("correction_of")}
 entries = [e for e in entries if e.get("logged_at") not in superseded]
 entries.sort(key=lambda e: e["session_date"])
 
-def top_set(ex):
-    """Return (reps, weight, n_sets) for the heaviest weighted set, where n_sets
-    is how many sets were done AT that top weight. Bodyweight: (max_reps, None, total_sets)."""
-    weighted = [s for s in ex["sets"] if s.get("weight_kg") is not None]
-    if not weighted:
-        reps = [s.get("reps") for s in ex["sets"] if s.get("reps")]
-        n = len(ex["sets"])
-        return (max(reps), None, n) if reps else (None, None, n)
-    top_w = max(s["weight_kg"] for s in weighted)
-    at_top = [s for s in weighted if s["weight_kg"] == top_w]
-    reps = max((s.get("reps") or 0) for s in at_top)
-    return (reps, top_w, len(at_top))
-
 # Collect all exercises and all dates
 all_dates = sorted({e["session_date"] for e in entries})
-best = defaultdict(dict)   # exercise -> {date: (weight or -1, reps or 0, n_sets)}
+best = defaultdict(dict)   # exercise -> {date: (weight or -1, best reps or 0, cell text)}
 for e in entries:
     d = e["session_date"]
     for ex in e["exercises"]:
         name = canon(ex["name"])
-        reps, wt, nsets = top_set(ex)
+        wt, at = setfmt.at_top(ex["sets"])
         # the same exercise twice on one date (two sessions): the heavier top set wins
-        cand = (wt if wt is not None else -1, reps or 0, nsets)
+        cand = (wt if wt is not None else -1, max((s.get("reps") or 0) for s in at) if at else 0,
+                setfmt.compact(ex["sets"]))
         if d not in best[name] or cand[:2] > best[name][d][:2]:
             best[name][d] = cand
 
 
-def cell(t):
-    wt, reps, nsets = t
-    if wt >= 0:
-        return f"{wt:g}×{reps}×{nsets}" if reps else f"{wt:g}"
-    return f"BW×{reps}×{nsets}" if reps else "BW"
-
-
-ex_history = {name: {d: cell(t) for d, t in by_date.items()} for name, by_date in best.items()}
+ex_history = {name: {d: t[2] for d, t in by_date.items()} for name, by_date in best.items()}
 
 out = io.StringIO()
 w = csv.writer(out)
 
 w.writerow(["SESSION LOG (actuals) — auto-generated from strength_log.jsonl. Source of truth is the JSONL; this sheet is a view."])
 w.writerow([])
-w.writerow(["SECTION 1: PER-EXERCISE PROGRESSION (top working set: weight×reps×sets per session)"])
+w.writerow(["SECTION 1: PER-EXERCISE PROGRESSION (top working set per session: weight×reps×sets, or weight×12/12/7 when reps differ)"])
 header = ["Exercise"] + all_dates
 w.writerow(header)
 # Order exercises by first appearance
@@ -102,7 +84,7 @@ for e in entries:
             ])
 
 csv_text = out.getvalue()
-(ROOT / "data" / "actuals_log.csv").write_text(csv_text)
+safe_write.write_text(ROOT / "data" / "actuals_log.csv", csv_text)
 print(f"Wrote data/actuals_log.csv")
 print(f"  Sessions: {len(entries)}")
 print(f"  Exercises tracked: {len(ex_history)}")

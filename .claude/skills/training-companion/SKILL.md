@@ -40,19 +40,26 @@ Trigger: "how was my sleep / last night", "pull my garmin/sleep data", "how was 
    .venv/bin/python -c "from dotenv import load_dotenv; load_dotenv(); from src.fitness.garmin_intraday import pull; print(pull('<today>', streams=['heartrate','stress']))"
    ```
    Rate-limit warnings (429) are common; the data usually still lands.
+   Then rebuild the sleep curves and read the minute-by-minute night, which is what the HR,
+   stress and respiration lines below report:
+   ```
+   .venv/bin/python scripts/build_sleep_curves.py && .venv/bin/python scripts/build_overnight_minutes.py
+   ```
+   It prints last night against the previous 14. If it reports failures, or under about 50%
+   of the minutes covered, say so and use the API figures for that morning.
 2. Report these signals against your targets. **Measure body-battery high to actual wake
    time, not a fixed clock cutoff** (the body keeps rebuilding until waking).
 
    | Signal | Example target | Notes |
    |---|---|---|
    | Sleep score, stages, time awake | your own average | judge REM against your average, not a textbook figure |
-   | Overnight HR floor | near your baseline | lead with this, not resting HR |
+   | Overnight HR floor (`hr_floor_1min`) | against its 14-night mean | lead with this, not resting HR; give the lowest minute and its time too, and read a lone low minute against `hr_low_held` |
    | Resting HR | near your baseline | report the gap `resting_hr − hr_floor` |
    | Overnight HRV + HRV Status | inside the status band | see step 3 |
-   | Overnight respiration | steady (often ~12/min asleep) | a rise flags illness, alcohol or overreaching |
+   | Overnight respiration (`resp_mean`) | its 14-night mean | a rise flags illness, alcohol or overreaching |
    | Body-battery high (overnight peak) | > 90 | full consolidation |
    | Body-battery low (pre-sleep) | inside your usual range | well below it means you went to bed in recovery debt |
-   | Avg overnight stress | < 16 | HRV-derived proxy |
+   | Stress while asleep (`stress_mean`) | < 16 | HRV-derived proxy, over the sleep window |
    | Training readiness | your own average | Garmin's composite; newer watches only |
 
    **Prefer the derived HR floor over Garmin's resting-HR scalar.** The scalar is inflated
@@ -120,7 +127,7 @@ Pull from the SQLite DB + the JSONL and report:
 1. Run zone distribution for the week vs. target.
 2. Strength progression vs. the plan.
 3. Recovery drift over the 7 days. Treat next week as a deload if any of these hold: the
-   overnight HR floor sits 2 bpm or more above its 14-day mean for 3+ mornings; HRV Status
+   overnight HR floor (`hr_floor_1min`) sits 2 bpm or more above its 14-day mean for 3+ mornings; HRV Status
    reads `UNBALANCED` or `LOW` for 3+ consecutive mornings, or the nightly HRV sits about one
    standard deviation below the recomputed running mean for 2+ mornings; or overnight
    respiration rises and stays up.

@@ -51,7 +51,7 @@ def sync(days: int | None = None) -> int:
             (a.sport_type.root if a.sport_type else (a.type.root if a.type else None)),
             a.name,
             # `is not None`, not truthiness: a flat or treadmill run reports 0 m of climb,
-            # and 0 is a measurement, not a missing value (142 runs were stored NULL before).
+            # and 0 is a measurement, not a missing value.
             float(a.distance) if a.distance is not None else None,
             int(a.moving_time) if a.moving_time is not None else None,
             int(a.elapsed_time) if a.elapsed_time is not None else None,

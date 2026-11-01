@@ -28,6 +28,7 @@ import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
 
+from . import safe_write
 from .envfile import require, set_env_var
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -129,7 +130,7 @@ def sync(updated_after: str | None = None) -> int:
     for r in fresh:
         cache[str(r["id"])] = r
     CACHE.parent.mkdir(exist_ok=True)
-    CACHE.write_text(json.dumps(sorted(
+    safe_write.write_text(CACHE, json.dumps(sorted(
         cache.values(), key=lambda r: str(r.get("date", ""))), indent=1))
     return len(fresh)
 

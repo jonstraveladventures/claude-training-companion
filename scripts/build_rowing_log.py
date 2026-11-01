@@ -11,7 +11,8 @@ Two sources, merged and deduped on Log ID:
 API rows win on conflict. Output is data/rowing_log.jsonl (durable, one JSON
 object per workout, sorted by date).
 
-Idempotent: rebuilds wholesale each run. Pace is per 500 m (Concept2 standard).
+Idempotent: rebuilds from those sources each run, filling gaps from the log on disk, and
+refuses to replace the log with an empty or much shorter one. Pace is per 500 m (Concept2 standard).
 Avg HR of 0/blank is stored as null (no HR captured).
 
 API quirks handled here:
@@ -23,9 +24,13 @@ API quirks handled here:
 import csv
 import glob
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from fitness import durable, safe_write  # noqa: E402
+
 SRC = ROOT / "data" / "concept2_csv"
 API_CACHE = ROOT / "data" / "concept2_api_cache.json"
 OUT = ROOT / "data" / "rowing_log.jsonl"
@@ -99,6 +104,46 @@ def _pm5_sessions() -> dict:
     return out
 
 
+def _pm5_splits(sess: dict):
+    """[time_s, distance_m, spm, hr] per split: the PM5's own split records when the session has
+    them, otherwise rebuilt from the strokes using the summary's split type (0 = time in seconds,
+    1 = distance in metres) and size. A session whose summary gives neither has no splits."""
+    own = [sp for sp in sess.get("splits") or [] if sp.get("split_time_s")]
+    if own:
+        return [[sp["split_time_s"], sp.get("split_distance_m"), sp.get("split_spm"), sp.get("split_hr")]
+                for sp in own]
+    s = sess.get("summary") or {}
+    strokes = [st for st in sess.get("strokes") or [] if st.get("elapsed_s") is not None]
+    size, kind = s.get("split_size"), s.get("split_type")
+    total_t, total_d = s.get("elapsed_s"), s.get("distance_m")
+    if not size or kind not in (0, 1) or not strokes or not total_t or not total_d:
+        return None
+    pts = [(0.0, 0.0)] + [(st["elapsed_s"], st["distance_m"]) for st in strokes] + [(total_t, total_d)]
+
+    def at(value):                     # (time, distance) where the split coordinate reaches value
+        for (t0, d0), (t1, d1) in zip(pts, pts[1:]):
+            a, b = (t0, t1) if kind == 0 else (d0, d1)
+            if a <= value <= b and b > a:
+                f = (value - a) / (b - a)
+                return t0 + f * (t1 - t0), d0 + f * (d1 - d0)
+        return pts[-1]
+
+    end = total_t if kind == 0 else total_d
+    bounds = [k * size for k in range(1, int(end // size) + 1) if k * size < end - 1e-6] + [end]
+    out, prev_t, prev_d = [], 0.0, 0.0
+    for b in bounds:
+        t, d = (total_t, total_d) if b == end else at(b)
+        inside = [st for st in strokes if prev_t < st["elapsed_s"] <= t]
+        spm = sorted(st["spm"] for st in inside if st.get("spm"))
+        hrs = [st["hr"] for st in inside if st.get("hr") and st["hr"] != 255]
+        if t > prev_t and d > prev_d:
+            out.append([round(t - prev_t, 1), round(d - prev_d),
+                        spm[len(spm) // 2] if spm else None,
+                        round(sum(hrs) / len(hrs)) if hrs else None])
+        prev_t, prev_d = t, d
+    return out or None
+
+
 def _enrich_from_pm5(rec: dict, sess: dict, path) -> None:
     """Fill what the Logbook copy of a logger-posted row lacks: the PM5's summary reports HR as 0,
     so the API row has no average HR and no splits, though every stroke carries HR."""
@@ -106,31 +151,8 @@ def _enrich_from_pm5(rec: dict, sess: dict, path) -> None:
     beats = [st["hr"] for st in strokes if st.get("hr")]
     if rec.get("avg_hr") is None and beats:
         rec["avg_hr"] = round(sum(beats) / len(beats))
-    own = [sp for sp in sess.get("splits") or [] if sp.get("split_time_s")]
-    if rec.get("splits") is None and own:
-        # The PM5's own split records, which pm5-force-logger decodes from its 2026-09-22
-        # version. Right for a piece split by time as well as by distance.
-        rec["splits"] = [[sp["split_time_s"], sp.get("split_distance_m"), sp.get("split_spm"),
-                          sp.get("split_hr")] for sp in own]
-    summary = sess.get("summary") or {}
-    n = summary.get("split_count") or 0
-    if rec.get("splits") is None and n > 1 and rec.get("work_distance_m") and strokes:
-        # Older session files have no split records: rebuild them as distance splits, which is
-        # what the logger posted then. A piece split by time would come out wrong here.
-        size = rec["work_distance_m"] / n
-        splits, prev_t = [], 0.0
-        for k in range(1, n + 1):
-            inside = [st for st in strokes if (k - 1) * size < st["distance_m"] <= k * size]
-            if not inside:
-                continue
-            t_end = inside[-1]["elapsed_s"] if k < n else rec["work_time_s"]
-            hrs = [st["hr"] for st in inside if st.get("hr")]
-            spm = [st["spm"] for st in inside if st.get("spm")]
-            splits.append([round(t_end - prev_t, 1), round(size),
-                           round(sum(spm) / len(spm)) if spm else None,
-                           round(sum(hrs) / len(hrs)) if hrs else None])
-            prev_t = t_end
-        rec["splits"] = splits or None
+    if rec.get("splits") is None:
+        rec["splits"] = _pm5_splits(sess)
     rec["pm5_session"] = path.name
 
 
@@ -184,15 +206,25 @@ def main():
     from_csv = len(rows)
 
     # API rows override the CSV where both exist — richer, and split-aware.
-    n_api = 0
+    api = {}
     if API_CACHE.exists():
         for r in json.loads(API_CACHE.read_text()):
             try:
                 rec = _from_api(r)
             except (KeyError, TypeError, ValueError):
                 continue
-            rows[str(rec["log_id"])] = rec
-            n_api += 1
+            api[str(rec["log_id"])] = rec
+    n_api = len(api)
+    if api:
+        # The cache is a full Logbook listing, so a CSV row dated within it that it doesn't
+        # hold was deleted there, and an old export mustn't bring the row back.
+        first = min(r["date"] for r in api.values())
+        gone = [lid for lid, r in rows.items() if lid not in api and r["date"] >= first]
+        for lid in gone:
+            del rows[lid]
+        if gone:
+            print(f"  {len(gone)} CSV row(s) left out: no longer in the Logbook ({', '.join(gone)})")
+    rows.update(api)
 
     pm5 = _pm5_sessions()
     n_pm5 = 0
@@ -202,9 +234,11 @@ def main():
             n_pm5 += 1
 
     out = sorted(rows.values(), key=lambda x: (x["datetime"], x["log_id"]))
-    with open(OUT, "w") as fh:
-        for o in out:
-            fh.write(json.dumps(o) + "\n")
+    # Fill what a source no longer gives from the log on disk (a PM5 session file that has
+    # gone, say). A row the sources dropped goes, subject to the refusal in write_jsonl.
+    existing = durable.load(OUT, "log_id")
+    out, _ = durable.merge(out, existing, set(existing), key="log_id")
+    safe_write.write_jsonl(OUT, out)
 
     dates = [o["date"] for o in out]
     total_m = sum(o["work_distance_m"] or 0 for o in out)

@@ -30,6 +30,7 @@ jobs:
       - run: python scripts/build_cardio_log.py
       - run: python scripts/build_sleep_curves.py
       - run: python scripts/build_hrv_trace.py
+      - run: python scripts/build_overnight_minutes.py --no-download
       - run: python scripts/build_rowing_log.py
       - run: python scripts/build_dashboard.py
       - name: sync without credentials must fail with a plain message
