@@ -235,9 +235,16 @@ def main():
 
     out = sorted(rows.values(), key=lambda x: (x["datetime"], x["log_id"]))
     # Fill what a source no longer gives from the log on disk (a PM5 session file that has
-    # gone, say). A row the sources dropped goes, subject to the refusal in write_jsonl.
+    # gone, say). A row goes only when the Logbook listing covers its date and doesn't hold
+    # it: a missing cache or CSV is not a deletion.
     existing = durable.load(OUT, "log_id")
-    out, _ = durable.merge(out, existing, set(existing), key="log_id")
+    first = min((r["date"] for r in api.values()), default=None)
+    gone = {lid for lid, r in existing.items() if first and r["date"] >= first and str(lid) not in api}
+    if out:
+        out, kept = durable.merge(out, existing, gone, key="log_id")
+        out.sort(key=lambda x: (x.get("datetime") or x["date"], x["log_id"]))
+        if kept:
+            print(f"  {kept} row(s) kept from the log on disk: the sources here don't hold them")
     safe_write.write_jsonl(OUT, out)
 
     dates = [o["date"] for o in out]

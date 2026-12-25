@@ -15,21 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "data" / "strength_log.jsonl"
 sys.path.insert(0, str(ROOT / "src"))
 from fitness.exercise_names import canon  # noqa: E402  (one alias table for every view)
-from fitness import safe_write, setfmt  # noqa: E402
+from fitness import safe_write, setfmt, strength  # noqa: E402
 
-entries = []
-with open(LOG) as f:
-    for line in f:
-        line = line.strip()
-        if line:
-            try:
-                entries.append(json.loads(line))
-            except json.JSONDecodeError as e:
-                print(f"WARN strength_log: skipped malformed line: {e}", file=sys.stderr)
-# Honour corrections: a later entry with correction_of=<logged_at> supersedes that
-# original entry (which is dropped). The append-only JSONL stays the source of truth.
-superseded = {e.get("correction_of") for e in entries if e.get("correction_of")}
-entries = [e for e in entries if e.get("logged_at") not in superseded]
+entries = strength.active_entries(LOG)  # corrections honoured, repeats counted once
 entries.sort(key=lambda e: e["session_date"])
 
 # Collect all exercises and all dates
@@ -42,7 +30,7 @@ for e in entries:
         wt, at = setfmt.at_top(ex["sets"])
         # the same exercise twice on one date (two sessions): the heavier top set wins
         cand = (wt if wt is not None else -1, max((s.get("reps") or 0) for s in at) if at else 0,
-                setfmt.compact(ex["sets"]))
+                setfmt.compact(ex["sets"], none=setfmt.no_load(ex)))
         if d not in best[name] or cand[:2] > best[name][d][:2]:
             best[name][d] = cand
 
@@ -78,7 +66,7 @@ for e in entries:
                 canon(ex["name"]),
                 i,
                 s.get("reps",""),
-                s.get("weight_kg","") if s.get("weight_kg") is not None else "BW",
+                s.get("weight_kg","") if s.get("weight_kg") is not None else setfmt.no_load(ex),
                 s.get("rpe",""),
                 s.get("notes", ex.get("notes","")),
             ])

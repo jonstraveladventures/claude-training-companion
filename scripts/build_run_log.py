@@ -26,6 +26,15 @@ sys.path.insert(0, str(ROOT / "src"))
 from fitness.zones import zone, zone_dist, drift_quarters  # noqa: E402
 from fitness import durable, safe_write  # noqa: E402
 
+# Optional data/treadmill_log.jsonl, one line per treadmill session you report:
+#   {"activity_id": 123, "machine_distance_km": 5.2}   the belt's distance, used instead of the watch's
+#   {"activity_id": 124, "activity": "walk"}           an incline walk the watch recorded as a run: it
+#                                                      stays in the log but doesn't count as a run
+TREADMILL = ROOT / "data" / "treadmill_log.jsonl"
+_belt = [json.loads(l) for l in TREADMILL.read_text().splitlines() if l.strip()] if TREADMILL.exists() else []
+WALK_IDS = {e.get("activity_id") for e in _belt if e.get("activity") == "walk"}
+BELT_KM = {e.get("activity_id"): e["machine_distance_km"] for e in _belt if e.get("machine_distance_km")}
+
 con = sqlite3.connect(DB)
 stream_ids = {r[0] for r in con.execute("SELECT DISTINCT activity_id FROM activity_streams")}
 
@@ -146,12 +155,15 @@ for row, machine_dist_m, dup_ids in deduped:
     aid, start, name, dist_m, mov_s, elev, avg_hr, max_hr, raw_json = row
     raw = json.loads(raw_json) if raw_json else {}
     treadmill = bool(raw.get("trainer")) or raw.get("start_latlng") is None
-    date = start[:10]
+    date = (raw.get("start_date_local") or start)[:10]   # the local day, not UTC's
+    # The belt distance read off the machine beats the watch's guess. The pace stays unreliable: the
+    # belt's total can cover walking the watch didn't time.
+    belt = BELT_KM.get(aid) if treadmill and not machine_dist_m else None
     # A machine (Technogym) twin gives the true belt distance -> reliable pace.
     if machine_dist_m and treadmill:
         dist_m = machine_dist_m
     pace_reliable = (not treadmill) or bool(machine_dist_m)
-    dist_km = round(dist_m / 1000, 2) if dist_m else None
+    dist_km = belt or (round(dist_m / 1000, 2) if dist_m else None)
     pace = None
     if dist_km and mov_s:
         p = (mov_s / 60) / dist_km
@@ -165,10 +177,12 @@ for row, machine_dist_m, dup_ids in deduped:
         "name": name,
         "treadmill": treadmill,
         "distance_km": dist_km,
+        "distance_source": "machine" if belt or (machine_dist_m and treadmill) else "watch",
         # Sub-1km activities are warmup jogs / accidental recordings, not runs —
         # flagged (not dropped) so consumers can exclude them from counts/volume
         # while the row stays in the durable log.
-        "counts_as_run": bool(dist_km and dist_km >= 1.0),
+        "counts_as_run": bool(dist_km and dist_km >= 1.0) and aid not in WALK_IDS,
+        "walk": aid in WALK_IDS,
         "moving_time_s": mov_s,
         "pace_min_km": pace,
         "pace_reliable": pace_reliable,   # True on a machine-measured (Technogym) treadmill run
@@ -249,7 +263,7 @@ with_power = sum(1 for r in records if (r.get("garmin") or {}).get("avg_power") 
 counted = sum(1 for r in records if r["counts_as_run"])
 print("Wrote data/run_log.jsonl + data/run_log.csv")
 print(f"  Runs tracked: {len(records)} ({counted} count as runs, "
-      f"{len(records) - counted} sub-1km blips flagged out)")
+      f"{len(records) - counted} sub-1km blips or walks flagged out)")
 print(f"  With HR-zone distribution: {with_zones}")
 print(f"  With running power: {with_power}")
 print(f"  Treadmill runs flagged: {sum(1 for r in records if r['treadmill'])}")

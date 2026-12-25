@@ -139,6 +139,18 @@ class Rowing(unittest.TestCase):
         ids = [json.loads(l)["log_id"] for l in rowing.OUT.read_text().splitlines()]
         self.assertEqual(ids, [101, 200])
 
+    def test_a_missing_source_is_not_a_deletion(self):
+        self.csv.write_text(self.CSV)
+        rowing.API_CACHE.write_text(json.dumps([self.api_row(200, "2026-03-01"), self.api_row(201, "2026-04-01")]))
+        self.run_main()
+        ids = lambda: [json.loads(l)["log_id"] for l in rowing.OUT.read_text().splitlines()]  # noqa: E731,E741
+        rowing.API_CACHE.unlink()
+        self.run_main()
+        self.assertEqual(ids(), [101, 200, 201])
+        rowing.API_CACHE.write_text(json.dumps([self.api_row(200, "2026-03-01")]))  # 201 deleted in the Logbook
+        self.run_main()
+        self.assertEqual(ids(), [101, 200])
+
     def test_a_value_only_the_old_log_holds_survives(self):
         rowing.API_CACHE.write_text(json.dumps([self.api_row(200, "2026-03-01")]))
         self.run_main()

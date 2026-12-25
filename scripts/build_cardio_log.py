@@ -47,17 +47,17 @@ def main():
     stream_ids = {r[0] for r in con.execute("SELECT DISTINCT activity_id FROM activity_streams")}
     ph = ",".join("?" * len(CARDIO_SPORTS))
     rows = con.execute(
-        f"SELECT id, start_time, name, sport, distance_m, moving_time_s, avg_hr, max_hr "
-        f"FROM activities WHERE sport IN ({ph}) ORDER BY start_time", CARDIO_SPORTS
+        f"SELECT id, start_time, name, sport, distance_m, moving_time_s, avg_hr, max_hr, "
+        f"json_extract(raw_json, '$.start_date_local') FROM activities WHERE sport IN ({ph}) ORDER BY start_time", CARDIO_SPORTS
     ).fetchall()
 
     records = []
-    for aid, start, name, sport, dist_m, mov_s, avg_hr, max_hr in rows:
+    for aid, start, name, sport, dist_m, mov_s, avg_hr, max_hr, local in rows:
         if not mov_s or mov_s < MIN_MINUTES * 60:
             continue
         rec = {
             "activity_id": aid,
-            "date": start[:10],
+            "date": (local or start)[:10],   # the local day, not UTC's
             "start_time": start,
             "name": name,
             "sport": sport,

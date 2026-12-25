@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "data"
 OUT = ROOT / "dashboard.html"
 sys.path.insert(0, str(ROOT / "src"))
-from fitness import safe_write, setfmt  # noqa: E402
+from fitness import safe_write, setfmt, strength  # noqa: E402
 from fitness.exercise_names import canon  # noqa: E402  (same alias table as the sheet view)
 
 # ---------------------------------------------------------------------------
@@ -122,9 +122,7 @@ def load_jsonl(path):
 
 def load_strength():
     """Load strength sessions, honouring corrections (drop superseded entries)."""
-    raw = load_jsonl(DATA / "strength_log.jsonl")
-    superseded = {r["correction_of"] for r in raw if r.get("correction_of")}
-    sessions = [r for r in raw if r.get("logged_at") not in superseded]
+    sessions = strength.active_entries(DATA / "strength_log.jsonl")
     sessions.sort(key=lambda r: r.get("session_date") or r.get("logged_at") or "")
     return sessions
 

@@ -3,6 +3,7 @@
 Reps are shown as they were done: 12, 12 and 7 at 22 kg reads 22×12/12/7, never 22×12×3.
 Warm-up sets don't count, unless every set is marked as one.
 """
+import re
 
 
 def working(sets: list) -> list:
@@ -35,9 +36,21 @@ def effort(sets: list) -> str:
     return _counts(holds, "s") if holds else ""
 
 
-def compact(sets: list, unit: str = "") -> str:
+def no_load(ex: dict) -> str:
+    """What a missing weight means for this exercise: a band, a load nobody knows, or bodyweight."""
+    name, notes = ex.get("name") or "", ex.get("notes") or ""
+    if re.search(r"\bband(ed)?\b", name, re.I) or re.search(r"\b(light|medium|heavy) band\b", notes, re.I):
+        return "band"
+    if any(s.get("gripper_rated_lb") for s in ex.get("sets") or []):
+        return "gripper"
+    if re.search(r"unknown|\bpin \d", notes, re.I) and not re.search(r"bodyweight", notes, re.I):
+        return "load unknown"
+    return "BW"
+
+
+def compact(sets: list, unit: str = "", none: str = "BW") -> str:
     """'22×12/12/7', 'BW×5×3', '12kg×40s×4'; the bare load when no effort was logged."""
     top, at = at_top(sets)
-    label = f"{top:g}{unit}" if top is not None else "BW"
+    label = f"{top:g}{unit}" if top is not None else none
     done = effort(at)
     return f"{label}×{done}" if done else label
