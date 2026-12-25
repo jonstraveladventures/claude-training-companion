@@ -89,6 +89,8 @@ The same discipline extends to everything worth trending. Each is a JSONL built 
 - **Overnight HRV trace:** `python scripts/build_hrv_trace.py` → `data/hrv_trace.jsonl` (one line/night: the ~90 five-minute HRV readings across the night, plus the nightly and weekly averages and Garmin's status). Recovery holds the nightly *average*; this shows *when* recovery happened: a suppressed early night after an evening session that rebounds before waking reads very differently from the average alone. Watches that record HRV only; MERGES like the sleep curves.
 - **Cross-training cardio** — `python scripts/build_cardio_log.py` → `data/cardio_log.jsonl` (non-run aerobic: elliptical/bike/swim, HR zones + drift). Excludes runs, strength and walks. Machine-console readings no API carries (e.g. elliptical watts) go in a per-session `manual` block that survives rebuilds; a session with one is never dropped.
 - **Bodyweight** — `python scripts/build_weight_log.py` → `data/weight_log.jsonl` (syncs Garmin weigh-ins, preserves manual entries). Load-bearing: it drives protein-per-kg and power-to-weight.
+- **Treadmill readings (optional):** when the user gives the machine's distance, append a line to `data/treadmill_log.jsonl`: `{"activity_id": 123, "machine_distance_km": 6.5}`. `build_run_log.py` then uses it as the run's distance. Add `"activity": "walk"` for an incline walk the watch recorded as a run; it stays in the log and out of the run counts.
+- **Morning sleep table:** `python scripts/sleep_table.py [DATE]` prints the night against the 14 nights before it, the last six months and the best on record. Set `WATCH_FROM` in it to your present watch's first night.
 - **Rowing (Concept2):** `python scripts/build_rowing_log.py` → `data/rowing_log.jsonl` from the Logbook API cache (`data/concept2_api_cache.json`) and any CSV exports dropped in `data/concept2_csv/`, deduped on log ID with the API winning (one line/workout, pace per 500 m, HR 0 → null). The dashboard stacks it onto the cross-training chart when the file exists.
 - **Concept2 Logbook API (optional):** `scripts/sync.py` runs a full `concept2_sync.sync()` when `CONCEPT2_CLIENT_ID`, `CONCEPT2_CLIENT_SECRET` and `CONCEPT2_REFRESH_TOKEN` are all set, and skips it otherwise. A full listing replaces the cache, so a result deleted in the Logbook leaves it too; a listing that comes back empty or would drop more than 10 results is refused and the cache left alone. `incremental()` is the cheap partial pull, from a week before the newest cached result, but it can't see deletions. **The refresh token rotates on every use** and the old one stops working: `_access_token()` saves the new one to `.env`, and must keep doing so. If a sync reports "The refresh token is invalid", re-run `scripts/concept2_auth.py`. Access is read-only (`user:read,results:read`); the scopes in `concept2_auth.py` and `concept2_sync.py` must match.
 - `scripts/backfill_garmin_columns.py` re-derives the structured `garmin_daily` columns (respiration, weekly HRV baseline, light/awake sleep) from the stored `raw_json` with no API call. Run it after a schema change, then rebuild the recovery log.
@@ -112,6 +114,29 @@ The same discipline extends to everything worth trending. Each is a JSONL built 
 ## Training plan
 
 The current plan lives in `TRAINING_PLAN.md`. When the user asks "what's today's session", read it. When they log a session, cross-check against the plan and flag if significantly off.
+
+`src/fitness/plan_items.py` holds the same plan for the checks below: the weekly items, the weeks that aren't normal, dated jobs, how long each quality may go untrained, and the workout checker's settings. **Change the plan and that file in the same edit.** Until `START` in it holds a date, nothing is judged as missed.
+
+### Coverage and the plan against the logs
+
+- **Coverage:** `python scripts/coverage.py` reports the days since each quality was last trained (threshold, VO2, easy running, main lifts, power), and hard sets a week for each muscle against its floor in `src/fitness/muscles.py`. Run it in every weekly review, before any test or time trial, and whenever a block is changed. Each alarm becomes a session in the plan or a dated pause, with a review date, in `data/coverage_pauses.json`.
+- One session clears "OVERDUE" for a muscle. Only the four-week average reaching the floor makes it "on target", so report it as caught up only then.
+- Interval sessions are recognised by "VO2" or "interval" in the title, so title them that way.
+- **Planned against done:** `python scripts/plan_check.py` compares the last full week with the plan, item by item. An item missed three weeks running is moved, shortened or dropped. Anything to be done once gets a date in `DUE`.
+- What no device records is ticked: `python scripts/plan_check.py --tick KEY DATE "note"`. When the user says a week is busy, `--tick busy DATE` judges that week on the shorter version.
+- **Long-run limit:** no run more than 10% beyond the longest of the 30 days before it. Run `python scripts/plan_check.py --cap DATE` before giving any run's distance.
+- **Weekly review:** `python scripts/weekly_review.py` syncs, rebuilds the logs, runs both checks and saves the report in `data/reviews/`.
+
+### Giving a workout
+
+Every strength workout goes through `python scripts/check_prescription.py DRAFT.json` before the user sees it. Write the session as a JSON draft in `data/workout_drafts/`, run the script, and give the block it prints, whole. Its docstring holds the draft format and each check.
+
+- Every load comes from the user's log. A load they have never lifted is a `load_note` ("pick a weight with 2-3 left"), and they are told it is new.
+- The four most neglected muscles are in every strength session. To keep the user fresh, give a lighter version; if the equipment isn't there, find another exercise or ask. Only the user can leave one out, and the draft quotes their words.
+- A reason given to clear a flag ("ok") goes in the intro as well.
+- An exercise missing from `src/fitness/muscles.py` needs a line there first.
+- Record injuries as `BANNED` or `NOT_TOGETHER` in `src/fitness/plan_items.py`, so the checker enforces them.
+- Ask for the reps left on the last set of each exercise, and log it as `rpe` (10 minus the reps left).
 
 ## Defaults `[EDIT THESE]`
 

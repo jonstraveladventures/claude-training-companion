@@ -14,13 +14,17 @@ It connects to Strava for runs and rides, the Concept2 Logbook for rows if you u
 
 ## What it does
 
-- **Morning recovery check:** sync last night's sleep score and stages, minute-by-minute heart rate, stress and respiration from Garmin's wellness files, overnight HR floor and resting HR, HRV with Garmin's HRV Status band, overnight respiration, body battery, stress and training readiness, then get a green / amber / red call for the day's training.
+- **Morning recovery check:** sync last night's sleep score and stages, minute-by-minute heart rate, stress and respiration from Garmin's wellness files, overnight HR floor and resting HR, HRV with Garmin's HRV Status band, overnight respiration, body battery, stress and training readiness, set beside your last 14 nights, your last six months and your best night, then get a green / amber / red call for the day's training.
 - **Strength logging:** tell Claude "I did 5×5 squat at 100 kg" and it appends a structured entry to an append-only JSONL, the single source of truth, and rebuilds a per-exercise progression view.
 - **Run analysis:** pull a run from Strava, check it against the workout scheduled in Garmin Connect for that day, compute HR time-in-zone and cardiac drift against a polarisation target, and add the run to a durable log. Time in zone and drift are weighted by time because Strava downsamples its streams.
 - **Durable logs for everything else:** recovery (sleep score, stages, resting HR, derived overnight HR floor, HRV and HRV Status, respiration, body battery, VO2max, race predictions), the nightly sleep-stage curve, the overnight HRV trace, cross-training cardio (elliptical/bike/swim, with HR zones and drift), Concept2 rowing and bodyweight each have their own JSONL log. Every builder that reads the database merges its output with the copy on disk, so the database is never the only copy.
 - **Running power and dynamics:** on watches that record them (Forerunner 255+/265 generation), each run also includes running power, cadence, ground-contact time and vertical oscillation, none of which Strava keeps.
 - **Offline dashboard:** `build_dashboard.py` renders the `dashboard.html` shown above, with strength progression, running volume and polarisation, recovery and fitness trends, and bodyweight. It opens in any browser with no server.
 - **Training planning:** keep a living `TRAINING_PLAN.md` and have Claude check each session against it.
+- **Workout checker:** Claude drafts each gym session as a small file, and `check_prescription.py` checks it against your log before you see it. It flags loads above anything you lifted in the last three sessions, loads that don't say whether they are per hand or in total, exercises you have ruled out and sessions that are too long. Once the muscles you have neglected are near the top, it prints the workout as plain text to paste into a messaging app.
+- **Coverage:** `coverage.py` reports how long each kind of training has gone without a session (threshold, VO2, easy running, squat, hinge, power), and compares the weekly hard sets for each of 23 muscles with a floor you set. A deliberate pause is recorded with a review date.
+- **Plan against logs:** `plan_check.py` compares each week with the plan, item by item, and names anything missed three weeks running. It also gives the longest run allowed on a date: 10% beyond the longest run in the 30 days before.
+- **Weekly review:** `weekly_review.py` syncs, rebuilds the logs, runs both checks, adds the week's recovery trend and saves the report. It is one command, so a scheduler can run it.
 - **Data-quality caveats:** `CLAUDE.md` documents device quirks that can give you the wrong numbers if you ignore them. Treadmill speed from the wrist is unreliable, ergometer watts are not running power, Garmin's resting HR reads high after a late meal, a drink or a late night (so the derived overnight HR floor is the better recovery marker), and VO2max and race predictions are sparse by design.
 - **Papers that shaped it:** [`REFERENCES.md`](REFERENCES.md) lists, with DOIs, the studies behind the methods the code computes (Karvonen zones, Epley e1RM, Seiler's polarised distribution) and the wider training choices.
 
@@ -60,6 +64,15 @@ Concept2 API cache (from sync.py) / CSV exports /
 pm5-force-logger sessions ─► build_rowing_log.py ─► rowing_log.jsonl
 ```
 
+Four scripts read the logs and the plan, and print a report:
+
+```
+src/fitness/plan_items.py ─┐
+src/fitness/muscles.py ────┼─► coverage.py, plan_check.py ─► weekly_review.py ─► data/reviews/
+JSONL logs + fitness.db ───┤
+a drafted workout (JSON) ──┴─► check_prescription.py ─► the workout, ready to paste
+```
+
 The JSONL files are the source of truth. Every builder that reads the database merges its output with the file already on disk instead of overwriting it, so values that are no longer in the database survive a rebuild. The SQLite database and any spreadsheets are derived views that you can regenerate at any time.
 
 ## Setup
@@ -89,9 +102,11 @@ The JSONL files are the source of truth. Every builder that reads the database m
 4. **Set your personal numbers:**
    - Set your HR zones in `src/fitness/zones.py` (`PERSONAL_ZONE_UPPERS`), the single source of truth shared by the run and cardio logs. The repo ships example values set by hand near Karvonen bands for a maximum HR of 195 and a resting HR of 42. Replace them with zones from your own max and resting HR, or from a lab test.
    - Set your timezone and units in the Defaults section of `CLAUDE.md`, which Claude uses for timestamps. The overnight-HR plot (`scripts/plot_overnight.py`) reads the `TZ_NAME` env var (e.g. `export TZ_NAME="Europe/London"`).
+   - Set your plan in `src/fitness/plan_items.py`: the weekly items, the first Monday (`START`, which switches the plan check on), how long each kind of training may lapse, and the exercises you have ruled out. The example matches the example `TRAINING_PLAN.md`.
+   - Set the weekly sets you want for each muscle in `src/fitness/muscles.py`, and the first night recorded by your present watch in `scripts/sleep_table.py` (`WATCH_FROM`).
    - Edit `CLAUDE.md`, `.claude/skills/training-companion/SKILL.md`, and `TRAINING_PLAN.md` for your goals, constraints, and recovery baselines.
 
-5. **Open the folder in Claude Code** and talk to it: "how was my sleep last night?", "I just did 5×5 squats at 100 kg", "pull my run", "weekly review". The skill triggers automatically.
+5. **Open the folder in Claude Code** and talk to it: "how was my sleep last night?", "I just did 5×5 squats at 100 kg", "pull my run", "write me a gym session", "weekly review". The skill triggers automatically.
 
 ## Privacy & safety notes
 
@@ -103,13 +118,13 @@ The JSONL files are the source of truth. Every builder that reads the database m
 
 | Path | What |
 |---|---|
-| `src/fitness/` | Strava, Garmin and Concept2 sync, DB schema, HR-zone computation, and the merge that keeps the logs durable |
-| `scripts/` | CLI entry points: sync, strength/run/recovery/sleep/cardio/weight/rowing log builders, the dashboard, and plots |
-| `.claude/skills/training-companion/SKILL.md` | The Claude Code skill (routines: recovery / log / run / weekly review / cross-training) |
+| `src/fitness/` | Strava, Garmin and Concept2 sync, DB schema, HR-zone computation, the merge that keeps the logs durable, and your settings for the checks (`plan_items.py`, `muscles.py`) |
+| `scripts/` | CLI entry points: sync, strength/run/recovery/sleep/cardio/weight/rowing log builders, the workout, coverage and plan checks, the weekly review, the dashboard, and plots |
+| `.claude/skills/training-companion/SKILL.md` | The Claude Code skill (routines: recovery / log / run / weekly review / cross-training / give a workout) |
 | `CLAUDE.md` | Project conventions, logging protocol, and the data-quality caveats Claude follows |
 | `TRAINING_PLAN.md` | Your living plan (example provided) |
 | `REFERENCES.md` | Verified sports-science citations behind the methods and training choices |
-| `examples/` | An example strength log (the smoke test builds from it) |
+| `examples/` | An example strength log and an example workout draft (the smoke test uses both) |
 | `tests/` | Unit tests that run without network access or credentials (`python -m unittest discover -s tests`) |
 | `data/` | Your local DB and JSONL logs (gitignored; created by `init_db.py`) |
 | `docs/` | README assets (the dashboard screenshot) |

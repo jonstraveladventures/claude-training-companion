@@ -27,6 +27,20 @@ Not medical advice: these report what happened in studies, not what you should d
   2010;5(3):276–291. DOI: [10.1123/ijspp.5.3.276](https://doi.org/10.1123/ijspp.5.3.276).
   PMID 20861519.
 
+- **Long-run limit (10% beyond the longest run of the past 30 days).** `scripts/plan_check.py --cap` and the
+  weekly review use it.
+  Schuster Brandt Frandsen J, Hulme A, Parner ET, et al. "How much running is too much? Identifying high-risk
+  running sessions in a 5200-person cohort study." *British Journal of Sports Medicine*. 2025;59(17):1203–1210.
+  DOI: [10.1136/bjsports-2024-109380](https://doi.org/10.1136/bjsports-2024-109380). Overuse injuries were more
+  frequent when a single run exceeded the longest of the past 30 days by more than 10%; the study found no
+  relationship for week-to-week changes in distance.
+- **Standing calf raises credited to the soleus as well.** `src/fitness/muscles.py` gives them a full set for both
+  calf muscles.
+  Kinoshita M, Maeo S, Kobayashi Y, et al. "Triceps surae muscle hypertrophy is greater after standing versus
+  seated calf-raise training." *Frontiers in Physiology*. 2023;14:1272106.
+  DOI: [10.3389/fphys.2023.1272106](https://doi.org/10.3389/fphys.2023.1272106). In 14 untrained adults, soleus
+  growth was similar in the two conditions, and gastrocnemius growth was greater standing.
+
 ## Further reading
 
 Grouped by topic.

@@ -1,0 +1,12 @@
+{"date": "2026-01-07", "title": "Lower", "place": "home gym",
+ "intro": "2 reps in reserve on everything.",
+ "sections": [
+  {"name": "Main", "items": [
+   {"name": "back squat", "sets": 3, "reps": "5", "load_kg": 100, "per": "total"},
+   {"name": "romanian deadlift", "sets": 3, "reps": "8", "load_note": "pick a weight with 2-3 left",
+    "cue": "slow on the way down", "ok": "first time logged"},
+   {"name": "ab wheel rollout", "sets": 4, "reps": "8-10", "ok": "first time logged"}]},
+  {"name": "Accessories", "items": [
+   {"name": "standing calf raise", "sets": 4, "reps": "12-15", "load_note": "pick a weight with 2-3 left",
+    "pair": "A", "ok": "first time logged"},
+   {"name": "tibialis raise", "sets": 2, "reps": "15-20", "pair": "A", "ok": "first time logged"}]}]}
