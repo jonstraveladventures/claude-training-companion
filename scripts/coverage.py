@@ -176,7 +176,7 @@ def stretches(t, w, line, dip=DIP_ALLOW_S, after=0):
     p = np.interp(grid, t, w)
     k = 60
     roll = np.convolve(p, np.ones(k) / k, mode="same")
-    above = roll >= line
+    above = roll >= line - 1e-6  # a mean exactly on the line counts, whatever the rounding
     out, start, last_above = [], None, None
     for i, a in enumerate(above):
         if a and i >= after:
