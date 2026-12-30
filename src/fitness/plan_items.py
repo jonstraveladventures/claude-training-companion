@@ -87,6 +87,14 @@ TRIALS = set()       # dates of time trials, so that a hard run that day isn't t
 # ---------------------------------------------------------------- the workout checker (check_prescription.py)
 UNIT = "kg"          # what the log's weights are in: "kg" or "lb"
 MAX_SETS = 25        # working sets in one session, besides rehab and power primers
+MAX_MIN = 90         # minutes in one session, run included; a run on its own on LONG_DAY is exempt
+SET_MIN = 2.5        # minutes a working set takes with its rest and warm-ups: time a few of your own sessions
+PRIMER_MIN = 1       # minutes a set of jumps or throws takes
+# Exercises printed before every run, written as in a draft, and the minutes they take together.
+PRE_RUN = [
+    # {"name": "glute bridge", "sets": 2, "reps": "10"},
+]
+PRE_RUN_MIN = 10
 HEAVY_KG = 60        # a squat or hinge of this much in all counts as heavy; trunk work goes after it
 # Exercises that must not be prescribed, except as items marked "rehab": (pattern, exception or None, the reason shown).
 BANNED = [

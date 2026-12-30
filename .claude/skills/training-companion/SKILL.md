@@ -166,7 +166,8 @@ Trigger: "what's my workout today", "write me a gym session".
    `data/workout_drafts/` and run `.venv/bin/python scripts/check_prescription.py <draft>`. Fix each flag, or give
    its reason as `"ok"` and repeat that reason in the intro.
 3. Give the user the block it prints, whole. A load they have never lifted is one they pick, and you say it is new.
-4. For a run, `.venv/bin/python scripts/plan_check.py --cap <date>` gives the longest distance allowed.
+4. For a run, `.venv/bin/python scripts/plan_check.py --cap <date>` gives the longest distance allowed. Then write it
+   in the draft as `"run"` and `"run_min"` and run the checker (`examples/run.example.json` shows a run on its own).
 
 ---
 

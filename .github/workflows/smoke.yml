@@ -39,6 +39,7 @@ jobs:
       - run: python scripts/plan_check.py --cap 2026-01-18
       - run: python scripts/sleep_table.py
       - run: python scripts/check_prescription.py examples/workout.example.json
+      - run: python scripts/check_prescription.py examples/run.example.json
       - run: python scripts/weekly_review.py --no-sync
       - name: sync without credentials must fail with a plain message
         run: |

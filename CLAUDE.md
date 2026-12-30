@@ -129,14 +129,15 @@ The current plan lives in `TRAINING_PLAN.md`. When the user asks "what's today's
 
 ### Giving a workout
 
-Every strength workout goes through `python scripts/check_prescription.py DRAFT.json` before the user sees it. Write the session as a JSON draft in `data/workout_drafts/`, run the script, and give the block it prints, whole. Its docstring holds the draft format and each check.
+Every strength workout goes through `python scripts/check_prescription.py DRAFT.json` before the user sees it. Write the session as a JSON draft in `data/workout_drafts/`, run the script, and give the block it prints, whole. Its docstring holds the draft format and each check. A run goes through it too, as `"run"` and `"run_min"` in the draft (a run alone is `"kind": "run"`).
 
 - Every load comes from the user's log. A load they have never lifted is a `load_note` ("pick a weight with 2-3 left"), and they are told it is new.
 - The four most neglected muscles are in every strength session. To keep the user fresh, give a lighter version; if the equipment isn't there, find another exercise or ask. Only the user can leave one out, and the draft quotes their words.
+- The time limit (`MAX_MIN` in `src/fitness/plan_items.py`) covers the whole session, run included. When a lifting session and a run fall on one day, cut them to fit; never split them into two drafts to pass. "Gentle" means well under the limit. Only the user can allow a longer session, and the draft quotes their words.
 - A reason given to clear a flag ("ok") goes in the intro as well.
 - An exercise missing from `src/fitness/muscles.py` needs a line there first.
 - Record injuries as `BANNED` or `NOT_TOGETHER` in `src/fitness/plan_items.py`, so the checker enforces them.
-- Ask for the reps left on the last set of each exercise, and log it as `rpe` (10 minus the reps left).
+- When they report the session, ask for the reps left on the last set of each exercise, and log it as `rpe` (10 minus the reps left).
 
 ## Defaults `[EDIT THESE]`
 

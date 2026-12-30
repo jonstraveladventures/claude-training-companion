@@ -25,7 +25,9 @@ class Settings(unittest.TestCase):
     def setUp(self):
         for k, v in {"BANNED": [(r"\blunges?\b", r"reverse lunge", "knee")], "MAX_SETS": 25, "HEAVY_KG": 60,
                      "NOT_TOGETHER": [([r"good[- ]morning", r"romanian|\brdls?\b"], "back")],
-                     "NEW_KIT_FROM": None, "UNIT": "kg"}.items():
+                     "NEW_KIT_FROM": None, "UNIT": "kg", "MAX_MIN": 75, "SET_MIN": 2.5, "PRIMER_MIN": 1,
+                     "PRE_RUN": [{"name": "glute bridge", "sets": 2, "reps": "10"}], "PRE_RUN_MIN": 10,
+                     "LONG_DAY": 6}.items():
             p = mock.patch.object(P, k, v)
             p.start()
             self.addCleanup(p.stop)
@@ -141,8 +143,6 @@ class Session(Settings):
             self.assertEqual(self.with_low(["abs"], items, {"abs": other}), ["WAIVER", "MISSING"], other)
         self.assertEqual(self.with_low(["abs"], items, {"abs": {"said": "skip abs today"}}), [])
         self.assertEqual(self.with_low([], items, {"abz": {"said": "x"}}), ["WAIVER"])
-        block = cp.render({"date": "2026-01-21", "title": "T", "sections": [], "muscle_ok": {"abs": {"said": "skip abs"}}})
-        self.assertIn("Left out because you said so: abs.", block)
 
     def test_the_muscle_rule_waits_for_four_weeks_of_log(self):
         self.assertFalse(cp.enough_history({}, TODAY))
@@ -177,11 +177,61 @@ class Session(Settings):
         b = cp.render(d)
         self.assertIn("2 sets × 12–15 reps @ 10 kg per side", b)
         self.assertEqual(b.count("Pair: alternate 1 and 2"), 1)
-        self.assertIn(cp.EFFORT_LINE, b)
+        self.assertIn("Cable lateral raise", b.splitlines()[-1])
+        self.assertNotIn("abs", cp.render({**d, "muscle_ok": {"abs": {"said": "skip abs"}}}))
         with mock.patch.object(P, "UNIT", "lb"):
             self.assertIn("@ 55 lb total", cp.render(d))
-        rehab = {**d, "kind": "rehab", "sections": [{"items": [{**items[0], "rehab": True}]}]}
-        self.assertNotIn(cp.EFFORT_LINE, cp.render(rehab))
+
+
+class RunsAndTime(Settings):
+    RUN = {"kind": "run", "date": "2026-01-21", "title": "Easy", "run": "5 min walk, 35 min easy, 5 min walk", "run_min": 45}
+
+    def lift(self, sets, **more):
+        return {"date": "2026-01-21", "title": "T", "sections": [{"name": "Main", "items": [
+            {"name": "back squat", "sets": sets, "reps": "5", "load_kg": 80, "per": "total"}]}], **more}
+
+    def test_a_run_gives_its_length(self):
+        self.assertEqual(cp.draft_checks(self.RUN), [])
+        self.assertEqual(cp.named_minutes("10 min easy, 2 x 10 min hard, 30-35 min easy"), 65)
+        for bad in ({"run_min": None}, {"run_min": 40}, {"run": " "}, {"run": None}, {"sections": self.lift(3)["sections"]}):
+            self.assertTrue(cp.draft_checks({**self.RUN, **bad}), bad)
+
+    def test_a_run_must_be_given_as_one(self):
+        self.assertTrue(cp.draft_checks(self.lift(3, title="Squats and a run")))
+        self.assertEqual(cp.draft_checks(self.lift(3, title="Squats and a run", run="20 min easy", run_min=20)), [])
+
+    def test_exercises_before_the_run_are_printed_once(self):
+        b = cp.render(self.lift(3, run="20 min easy", run_min=20))
+        self.assertLess(b.index("1. Glute bridge"), b.index("20 min easy"))
+        self.assertLess(b.index("20 min easy"), b.index("2. Back squat"))
+        last = cp.render(self.lift(3, run="20 min easy", run_min=20, run_last=True))
+        self.assertLess(last.index("1. Back squat"), last.index("2. Glute bridge"))
+        twice = self.lift(3, run="20 min easy", run_min=20)
+        twice["sections"][0]["items"].append({"name": "Glute bridge", "sets": 2, "reps": "10"})
+        self.assertEqual(len(cp.draft_checks(twice)), 1)
+        with mock.patch.object(P, "PRE_RUN", []):
+            self.assertNotIn("Before the run", cp.render(self.RUN))
+            self.assertEqual(cp.session_minutes(self.RUN), 45)
+
+    def test_the_whole_session_is_timed(self):
+        self.assertEqual(cp.session_minutes(self.RUN), 55)
+        self.assertEqual(cp.session_minutes(self.lift(10)), 25)
+        jumps = self.lift(10)
+        jumps["sections"][0]["items"].append({"name": "squat jump", "sets": 5, "reps": "3"})
+        self.assertEqual(cp.session_minutes(jumps), 30)
+        self.assertEqual(cp.over_time(self.lift(30)), [])
+        self.assertEqual(len(cp.over_time(self.lift(20, run="35 min easy", run_min=35))), 1)
+
+    def test_only_the_athletes_words_allow_a_longer_session(self):
+        long = self.lift(20, run="35 min easy", run_min=35)
+        self.assertEqual(len(cp.over_time({**long, "time_ok": "busy later in the week"})), 1)
+        self.assertEqual(cp.over_time({**long, "time_ok": {"said": "I have two hours"}}), [])
+
+    def test_the_long_run_is_exempt_on_its_day(self):
+        run = {**self.RUN, "run": "100 min easy", "run_min": 100}
+        self.assertEqual(len(cp.over_time(run)), 1)
+        self.assertEqual(cp.over_time({**run, "date": "2026-01-25"}), [])
+        self.assertEqual(len(cp.over_time(self.lift(20, date="2026-01-25", run="100 min easy", run_min=100))), 1)
 
 
 if __name__ == "__main__":

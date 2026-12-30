@@ -1,4 +1,4 @@
-"""Check a drafted strength session against the log, then print it ready to paste.
+"""Check a drafted session against the log, then print it ready to paste.
 
     .venv/bin/python scripts/check_prescription.py draft.json [--force]
 
@@ -23,17 +23,22 @@ what is typical. This reads a draft (JSON, below), looks up each exercise in dat
             in the session. Abs, obliques and lower back go first or second, or straight after the heavy
             squats and hinges (HEAVY_KG or more in all), and never before one of those lifts. "order_ok"
             (a reason) clears an ORDER flag. A muscle is left out only on the athlete's word:
-            "muscle_ok": {"abs": {"said": "their words"}}, which the printed block then shows. The
+            "muscle_ok": {"abs": {"said": "their words"}}, shown in the checks above the block. The
             rule starts once the log covers four weeks
   WAIVER    "muscle_ok" names a muscle that isn't in src/fitness/muscles.py, or quotes nobody
   LONG      more than MAX_SETS working sets, besides rehab and power primers. A neglected muscle put in
             takes the place of something else. "long_ok" (a reason) clears it
+  TIME      the whole session, run included, is estimated at more than MAX_MIN minutes: SET_MIN a working set
+            (rehab included), PRIMER_MIN a primer set, PRE_RUN_MIN for the exercises before a run, and "run_min",
+            to the nearest 5. Only the athlete can allow a longer one: "time_ok": {"said": "their words"}.
+            A run on its own on LONG_DAY is the long run and is exempt
   DRAFT     the draft says something the printed line would hide or garble: sets or reps that aren't
             positive numbers, a load that isn't a positive number, a load written in "load_note" or a
-            heavier one in the cue, a "display" that isn't the exercise named, or a "when" on another
-            day than "date". It can't be cleared
+            heavier one in the cue, a "display" that isn't the exercise named, a "when" on another day
+            than "date", or a run that is mentioned but not given as "run". It can't be cleared
 
-The settings (BANNED, NOT_TOGETHER, MAX_SETS, HEAVY_KG, NEW_KIT_FROM, UNIT) are in src/fitness/plan_items.py.
+The settings (BANNED, NOT_TOGETHER, MAX_SETS, MAX_MIN, SET_MIN, PRIMER_MIN, PRE_RUN, PRE_RUN_MIN, LONG_DAY,
+HEAVY_KG, NEW_KIT_FROM, UNIT) are in src/fitness/plan_items.py.
 
 "ok" gives the reason for a flag. As plain text it clears an item's flag only when the item has one; an
 item with several needs one reason each, {"ABOVE": "...", "STALE": "..."}, so a reason written for one
@@ -52,12 +57,18 @@ Draft format:
      "per": "side", "cue": "light, no swing"},
     {"name": "leg press", "sets": 3, "reps": "10",
      "load_note": "pick a weight with 2-3 left", "ok": "new machine"}]}],
- "outro": "Send me the loads afterwards and I'll log it."}
+ "outro": "Last session before the rest day."}
 
 "per" is "hand", "side" or "total" wherever there is a load_kg, and "" for bodyweight.
 "pair": "A" on two items in a row prints them as a pair to alternate, one set of each in turn.
 "rehab": true marks rehabilitation work: it is outside the set limit and the muscle rule, and BANNED
 doesn't apply to it. A draft with "kind": "rehab" and only such items skips the muscle rule altogether.
+
+A session with a run gives it as "run", in words, and "run_min", its whole length in minutes, walks and
+recoveries included, which can't be less than the minutes the words name. The exercises in PRE_RUN are printed
+before it, so they are never written in the draft. The run comes first unless "run_last" is true. A run on its
+own has no sections, and the muscle rule doesn't apply to it:
+{"kind": "run", "date": "2026-01-07", "title": "Easy run", "run": "5 min walk, 35 min easy, 5 min walk", "run_min": 45}
 
 Loads are compared only with sessions up to the draft's date. A heavier set in a session marked
 "maintenance" still counts as lifted.
@@ -291,9 +302,39 @@ def names_match(name, display):
 KG = r"(\d+(?:\.\d+)?)\s*(?:kg|kilos?|lbs?|pounds)\b"
 
 
+RUN_WORD = r"\b(runs?|running|jog(ging)?|strides)\b"
+
+
+def named_minutes(text):
+    """The minutes a run's text names: "2 x 10 min" is 20, and "30-35 min" is 35."""
+    pat = r"(?:(\d+)\s*[x×]\s*)?(?:\d+\s*[-–]\s*)?(\d+(?:\.\d+)?)\s*min(?:ute)?s?\b"
+    return sum(int(k or 1) * float(m) for k, m in re.findall(pat, text, re.I))
+
+
+def run_checks(draft):
+    """DRAFT flags for the run, so its time is counted and the exercises before it are printed once."""
+    out, run = [], draft.get("run")
+    secs = draft.get("sections") or []
+    if run is not None and not (isinstance(run, str) and run.strip()):
+        out.append('DRAFT: "run" must describe the run')
+    elif run and not number(draft.get("run_min")):
+        out.append('DRAFT: give "run_min", the run\'s whole length in minutes, walks and recoveries included')
+    elif run and draft["run_min"] < named_minutes(run):
+        out.append(f"DRAFT: run_min is {draft['run_min']:g}, but the run's text names {named_minutes(run):g} minutes")
+    if draft.get("kind") == "run" and (not run or secs):
+        out.append('DRAFT: a run on its own needs "run" and no sections')
+    if not run and any(re.search(RUN_WORD, str(s or ""), re.I) for s in
+                       [draft.get("title"), draft.get("intro"), draft.get("outro")] + [s.get("name") for s in secs]):
+        out.append('DRAFT: it mentions a run; give the run as "run", so that its time is counted')
+    before = {canon(it["name"].strip().lower()) for it in P.PRE_RUN}
+    if run and any(canon(it["name"].strip().lower()) in before for s in secs for it in s["items"]):
+        out.append('DRAFT: the exercises in PRE_RUN are added by "run"; take them out of the sections')
+    return out
+
+
 def draft_checks(draft):
     """DRAFT flags: anything that would make the printed line differ from what was checked."""
-    out = []
+    out = run_checks(draft)
     when = re.search(r"\b(\d{1,2})\b", re.sub(r"\b20\d\d\b", "", str(draft.get("when") or "")))
     if when and int(when.group(1)) != date.fromisoformat(draft["date"]).day:
         out.append(f"DRAFT: \"when\" says {draft['when']}, but the date is {draft['date']}")
@@ -327,8 +368,15 @@ def render(draft):
     if draft.get("intro"):
         out.append(draft["intro"])
     n = 0
-    for sec in draft.get("sections") or []:
+    sections = draft.get("sections") or []
+    if draft.get("run"):
+        run = [{"name": "Before the run", "items": P.PRE_RUN}] if P.PRE_RUN else []
+        run.append({"name": "Run", "text": draft["run"].strip(), "items": []})
+        sections = sections + run if draft.get("run_last") else run + sections
+    for sec in sections:
         out += ["", f"*{sec['name']}*"] if sec.get("name") else [""]
+        if sec.get("text"):
+            out.append(sec["text"])
         for i, it in enumerate(sec["items"]):
             n += 1
             pair, prev = it.get("pair"), sec["items"][i - 1].get("pair") if i else None
@@ -352,20 +400,12 @@ def render(draft):
             if it.get("cue"):
                 line += f" – {it['cue']}"
             out.append(line)
-    said = waivers(draft.get("muscle_ok"))
-    if said:
-        from src.fitness import muscles as M
-        out += ["", "Left out because you said so: "
-                + ", ".join(M.MUSCLES[m][0] if m in M.MUSCLES else m for m in said) + "."]
     if draft.get("outro"):
         out += ["", draft["outro"]]
-    if draft.get("sections") and not rehab_only(draft):
-        out += ["", EFFORT_LINE]
     return "\n".join(out)
 
 
 PRIMER = r"primer|\bjumps?\b|\bhops?\b|explosive|plyo|med(icine)?[- ]ball|\bthrows?\b"
-EFFORT_LINE = "Afterwards, send me the weights and how many reps you had left on the last set of each exercise."
 HEAVY = r"\b(back|front|barbell|box|smith machine|smith) squat|deadlift|romanian|\brdls?\b|good[- ]morning"
 CORE = {"abs", "obliques", "lower_back"}  # brace worse when tired: first, or straight after the heavy lift
 N_TOP, N_DUE = 2, 2  # muscles required near the top; further muscles required somewhere in the session
@@ -381,10 +421,14 @@ def is_heavy(name, item):
     return bool(re.search(HEAVY, name)) and (load or 0) >= P.HEAVY_KG
 
 
+def said_words(ok):
+    """The athlete's words from {"said": "..."}, or None. Any other reason isn't one."""
+    return (str(ok.get("said") or "").strip() or None) if isinstance(ok, dict) else None
+
+
 def waivers(muscle_ok):
-    """{muscle: the athlete's words} for the muscles they have said to leave out. Any other reason isn't one."""
-    return {m: w["said"].strip() for m, w in (muscle_ok or {}).items()
-            if isinstance(w, dict) and str(w.get("said") or "").strip()}
+    """{muscle: the athlete's words} for the muscles they have said to leave out."""
+    return {m: said_words(w) for m, w in (muscle_ok or {}).items() if said_words(w)}
 
 
 def priority_checks(items, as_of, hist=None, waived=None):
@@ -456,6 +500,24 @@ def too_long(items):
     return [f"LONG: {n} working sets, over {P.MAX_SETS}; swap something out"] if n > P.MAX_SETS else []
 
 
+def session_minutes(draft):
+    """The whole session's estimated length, run and rehab included, to the nearest 5 minutes."""
+    items = [it for sec in draft.get("sections") or [] for it in sec["items"]]
+    t = sum(int(it["sets"]) * (P.PRIMER_MIN if is_primer(it["name"]) else P.SET_MIN) for it in items)
+    if draft.get("run"):
+        t += draft["run_min"] + (P.PRE_RUN_MIN if P.PRE_RUN else 0)
+    return 5 * math.floor(t / 5 + 0.5)
+
+
+def over_time(draft):
+    """The TIME flag, or none. Only the athlete's words clear it, apart from the long run."""
+    n = session_minutes(draft)
+    long_run = draft.get("kind") == "run" and date.fromisoformat(draft["date"]).weekday() == P.LONG_DAY
+    if n <= P.MAX_MIN or long_run or said_words(draft.get("time_ok")):
+        return []
+    return [f"TIME: about {n} min in all, over {P.MAX_MIN}; cut it down, or ask the athlete and quote them in time_ok"]
+
+
 def is_primer(name):
     return bool(re.search(PRIMER, canon(name.strip().lower())))
 
@@ -509,9 +571,10 @@ def main():
         blocking += 1
     items = [it for sec in draft.get("sections") or [] for it in sec["items"]]
     pflags, info = [], []
-    if not rehab_only(draft) and enough_history(hist, today):
+    no_muscle_rule = rehab_only(draft) or draft.get("kind") == "run"
+    if not no_muscle_rule and enough_history(hist, today):
         pflags, info = priority_checks(items, today, hist, draft.get("muscle_ok"))
-    elif not rehab_only(draft):
+    elif not no_muscle_rule:
         print("The muscle rule starts once the log covers four weeks.")
     if info:
         print("Muscles overdue or under their floor (coverage.py, most weekly sets missing first):")
@@ -521,6 +584,11 @@ def main():
         ok = draft.get("long_ok")
         print(f"{'(ok: ' + str(ok) + ')' if ok else '!!'} {f}")
         blocking += not ok
+    words = said_words(draft.get("time_ok"))
+    print(f"Estimated time: about {session_minutes(draft)} min in all" + (f' (they said: "{words}")' if words else ""))
+    for f in over_time(draft):
+        print(f"!! {f}")
+        blocking += 1
     for m, words in waivers(draft.get("muscle_ok")).items():
         print(f'(they said: "{words}") {m} left out')
     for f in pflags:
